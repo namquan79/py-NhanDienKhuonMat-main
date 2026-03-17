@@ -44,6 +44,9 @@ class HomePageApp:
         style.configure("Treeview.Heading", font=("Arial", 10, "bold"))
         style.configure("Treeview", rowheight=28, font=("Arial", 10))
 
+
+
+
     # =========================
     # UI
     # =========================
@@ -154,6 +157,12 @@ class HomePageApp:
             show="headings",
             height=8
         )
+
+        self.tree_meetings.tag_configure('pending', foreground='#fd7e14')  # cam
+        self.tree_meetings.tag_configure('ongoing', foreground='#28a745')  # xanh lá
+        self.tree_meetings.tag_configure('completed', foreground='#007bff')  # xanh dương
+        self.tree_meetings.tag_configure('cancelled', foreground='#dc3545')  # đỏ
+
         self.tree_meetings.heading("meeting_id", text="Mã cuộc họp")
         self.tree_meetings.heading("title", text="Tên cuộc họp")
         self.tree_meetings.heading("start_time", text="Thời gian")
@@ -412,8 +421,10 @@ class HomePageApp:
                 """).fetchall()
 
                 for row in meeting_rows:
-                    status_text = self._get_status_text(row[3])
-                    self.tree_meetings.insert("", "end", values=(row[0], row[1], row[2], status_text, row[3]))
+                    status_code = row[3].lower()  # 'pending', 'ongoing', ...
+                    status_text = self._get_status_text(status_code)
+                    self.tree_meetings.insert("", "end", values=(row[0], row[1], row[2], status_text, status_code),
+                                              tags=(status_code,))
 
                 # events table
                 for item in self.tree_events.get_children():
@@ -445,17 +456,14 @@ class HomePageApp:
             self.write_log(f"Lỗi khi tải dashboard: {e}")
             messagebox.showerror("Lỗi", f"Không thể tải dữ liệu dashboard:\n{e}")
 
-    def _get_status_text(self, db_status):
+    def _get_status_text(self, status):
         mapping = {
-            'PENDING': 'Đang chờ',
-            'DRAFT': 'Đang chờ',
-            'ONGOING': 'Đang diễn ra',
-            'OPEN': 'Đang diễn ra',
-            'COMPLETED': 'Hoàn thành',
-            'CLOSED': 'Hoàn thành',
-            'CANCELLED': 'Hủy'
+            'pending': 'Đang chờ',
+            'ongoing': 'Đang diễn ra',
+            'completed': 'Hoàn thành',
+            'cancelled': 'Đã hủy'
         }
-        return mapping.get(db_status, db_status)
+        return mapping.get(status, status)
 
     def on_meeting_select(self, event):
         selected = self.tree_meetings.selection()
@@ -470,13 +478,13 @@ class HomePageApp:
         values = item['values']
         self.selected_meeting_id = values[0]  # meeting_id
 
-        # Lấy thông tin chi tiết từ DB
         conn = self.get_connection()
         try:
             row = conn.execute("SELECT start_time, status FROM meetings WHERE meeting_id=?",
                                (self.selected_meeting_id,)).fetchone()
             if row:
                 start_time_str, db_status = row
+                db_status_lower = db_status.lower()  # chuyển về chữ thường để so sánh
                 self.selected_meeting_status = db_status
                 now = datetime.now()
                 try:
@@ -484,7 +492,7 @@ class HomePageApp:
                 except:
                     start_time = None
 
-                if db_status in ('PENDING', 'DRAFT'):
+                if db_status_lower in ('pending', 'draft'):
                     self.btn_cancel_meeting.config(state="normal")
                     # Nút Bắt đầu chỉ enabled nếu đã đến giờ
                     if start_time and now >= start_time:
@@ -492,11 +500,11 @@ class HomePageApp:
                     else:
                         self.btn_start_meeting.config(state="disabled")
                     self.btn_complete_meeting.config(state="disabled")
-                elif db_status in ('ONGOING', 'OPEN'):
+                elif db_status_lower in ('ongoing', 'open'):
                     self.btn_cancel_meeting.config(state="disabled")
                     self.btn_start_meeting.config(state="disabled")
                     self.btn_complete_meeting.config(state="normal")
-                else:  # COMPLETED, CANCELLED
+                else:  # completed, cancelled
                     self.btn_cancel_meeting.config(state="disabled")
                     self.btn_start_meeting.config(state="disabled")
                     self.btn_complete_meeting.config(state="disabled")
@@ -512,15 +520,13 @@ class HomePageApp:
         if not self.selected_meeting_id:
             return
         if messagebox.askyesno("Xác nhận", f"Hủy cuộc họp {self.selected_meeting_id}?"):
-            self.update_meeting_status(self.selected_meeting_id, 'CANCELLED')
+            self.update_meeting_status(self.selected_meeting_id, 'cancelled')
             self.refresh_dashboard()
 
     def start_meeting(self):
         if not self.selected_meeting_id:
             return
-        # Cập nhật trạng thái thành ONGOING
-        self.update_meeting_status(self.selected_meeting_id, 'ONGOING')
-        # Mở màn hình điểm danh
+        self.update_meeting_status(self.selected_meeting_id, 'ongoing')
         self.open_attendance(self.selected_meeting_id)
         self.refresh_dashboard()
 
@@ -528,7 +534,7 @@ class HomePageApp:
         if not self.selected_meeting_id:
             return
         if messagebox.askyesno("Xác nhận", f"Kết thúc cuộc họp {self.selected_meeting_id}?"):
-            self.update_meeting_status(self.selected_meeting_id, 'COMPLETED')
+            self.update_meeting_status(self.selected_meeting_id, 'completed')
             self.refresh_dashboard()
 
     def update_meeting_status(self, meeting_id, new_status):
